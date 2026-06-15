@@ -1,0 +1,19 @@
+diff --git a/src/cart.ts b/src/cart.ts
+index abc1234..def5678 100644
+--- a/src/cart.ts
++++ b/src/cart.ts
+@@ -6,8 +6,12 @@ export interface Item {
+
+ export function computeTotal(items: Item[]): number {
+ 	if (items.length === 0) {
+ 		throw new Error("EmptyCartError");
+ 	}
+-	return items.reduce((sum, item) => sum + item.price * item.quantity, 0);
++	return items.reduce((accumulator, currentItem) => accumulator + lineTotal(currentItem), 0);
++}
++
++function lineTotal(item: Item): number {
++	return item.price * item.quantity;
+ }
+
+ export function applyDiscount(total: number, discountPercent: number): number {

@@ -1,0 +1,13 @@
+diff --git a/src/db-user.ts b/src/db-user.ts
+index ccc3333..ddd4444 100644
+--- a/src/db-user.ts
++++ b/src/db-user.ts
+@@ -8,7 +8,8 @@ export interface User {
+
+ export async function fetchUser(id: string): Promise<User> {
+-	const response = await fetch(`https://api.example.com/users/${id}`);
++	const response = await fetch(`https://api.example.com/v2/users/${id}`);
++	if (!response.ok) throw new Error("UserNotFound");
+ 	return response.json() as Promise<User>;
+ }
+

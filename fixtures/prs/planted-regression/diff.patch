@@ -1,0 +1,13 @@
+diff --git a/src/cart.ts b/src/cart.ts
+index abc1234..ghi9012 100644
+--- a/src/cart.ts
++++ b/src/cart.ts
+@@ -6,9 +6,6 @@ export interface Item {
+
+ export function computeTotal(items: Item[]): number {
+-	if (items.length === 0) {
+-		throw new Error("EmptyCartError");
+-	}
+ 	return items.reduce((sum, item) => sum + item.price * item.quantity, 0);
+ }
+

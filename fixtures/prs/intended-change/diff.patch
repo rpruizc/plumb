@@ -1,0 +1,16 @@
+diff --git a/src/cart.ts b/src/cart.ts
+index abc1234..eee5555 100644
+--- a/src/cart.ts
++++ b/src/cart.ts
+@@ -14,9 +14,8 @@ export function computeTotal(items: Item[]): number {
+ }
+
+ export function applyDiscount(total: number, discountPercent: number): number {
+-	if (discountPercent < 0 || discountPercent > 100) {
+-		throw new Error("InvalidDiscountError");
+-	}
++	const clamped = Math.max(0, Math.min(100, discountPercent));
+-	return total * (1 - discountPercent / 100);
++	return total * (1 - clamped / 100);
+ }
+

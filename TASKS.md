@@ -25,19 +25,19 @@ Adapter-heavy tasks (P0-08 summarize, P0-09 comment) may be developed against sy
 
 ## Progress
 
-- [ ] P0-01 Scaffold + GitHub App + webhook intake + fixtures
-- [ ] P0-02 Change detection (TS diff scoping)
-- [ ] P0-03 Purity / analyzability classifier ⚠️
-- [ ] P0-04 Input generation (type-directed + LLM)
-- [ ] P0-05 Sandboxed dual-execution runner 🔒
-- [ ] P0-06 Determinism / flake filter
-- [ ] P0-07 Behavioral diff + cluster + minimize
-- [ ] P0-08 Plain-English report generation
-- [ ] P0-09 PR comment renderer (single-comment discipline)
-- [ ] P0-10 Reviewer feedback capture + store
-- [ ] P0-11 Noise control: confidence + suppression
-- [ ] P0-12 Merge-gating config + end-to-end stage
-- [ ] P0-13 End-user acceptance (epic gate) 🎯
+- [x] P0-01 Scaffold + GitHub App + webhook intake + fixtures
+- [x] P0-02 Change detection (TS diff scoping)
+- [x] P0-03 Purity / analyzability classifier ⚠️
+- [x] P0-04 Input generation (type-directed + LLM)
+- [x] P0-05 Sandboxed dual-execution runner 🔒
+- [x] P0-06 Determinism / flake filter
+- [x] P0-07 Behavioral diff + cluster + minimize
+- [x] P0-08 Plain-English report generation
+- [x] P0-09 PR comment renderer (single-comment discipline)
+- [x] P0-10 Reviewer feedback capture + store
+- [x] P0-11 Noise control: confidence + suppression
+- [x] P0-12 Merge-gating config + end-to-end stage
+- [x] P0-13 End-user acceptance (epic gate) 🎯
 
 ---
 

@@ -1,0 +1,12 @@
+diff --git a/src/time-utils.ts b/src/time-utils.ts
+index aaa1111..bbb2222 100644
+--- a/src/time-utils.ts
++++ b/src/time-utils.ts
+@@ -1,6 +1,6 @@
+ export function getGreeting(): string {
+ 	const hour = new Date().getHours();
+-	if (hour < 12) return "Good morning";
++	if (hour < 11) return "Good morning";
+ 	if (hour < 18) return "Good afternoon";
+ 	return "Good evening";
+ }
