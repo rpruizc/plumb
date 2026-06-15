@@ -13,6 +13,7 @@ import {
 	sandboxExecutionRequestSchema,
 	singleExecutionResultSchema,
 } from "@plumb/schemas";
+import ts from "typescript";
 import { generateHarnessScript } from "./harness-template.js";
 
 const DEFAULT_TIMEOUT_MS = 5000;
@@ -95,7 +96,8 @@ export class SandboxAdapter implements SandboxPort {
 		const scriptPath = join(tempDir, "harness.mjs");
 
 		try {
-			const script = generateHarnessScript(functionCode, functionName, inputs);
+			const executableCode = transpileForExecution(functionCode);
+			const script = generateHarnessScript(executableCode, functionName, inputs);
 			await writeFile(scriptPath, script, "utf-8");
 
 			const results = await this.spawnAndCollect(scriptPath, timeoutMs, memoryLimitMb, inputs);
@@ -185,4 +187,19 @@ export class SandboxAdapter implements SandboxPort {
 			});
 		});
 	}
+}
+
+function transpileForExecution(sourceCode: string): string {
+	return ts.transpileModule(sourceCode, {
+		compilerOptions: {
+			target: ts.ScriptTarget.ES2020,
+			module: ts.ModuleKind.CommonJS,
+			esModuleInterop: false,
+			sourceMap: false,
+			inlineSourceMap: false,
+			inlineSources: false,
+			removeComments: false,
+		},
+		reportDiagnostics: false,
+	}).outputText;
 }

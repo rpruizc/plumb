@@ -4,12 +4,16 @@ import type {
 	DualExecutionResult,
 	SandboxExecutionRequest,
 	SingleExecutionResult,
+	SourceFileMap,
 } from "@plumb/schemas";
 
 export interface GithubPort {
 	getDiff(job: AnalysisJob): Promise<string>;
+	getFileContent?(job: AnalysisJob, filePath: string, ref: string): Promise<string | null>;
 	upsertComment(job: AnalysisJob, body: string): Promise<void>;
 }
+
+export type GithubSourceFileMap = SourceFileMap;
 
 export interface LLMPort {
 	generateEdgeCases(signature: string, existingInputs: unknown[]): Promise<unknown[]>;

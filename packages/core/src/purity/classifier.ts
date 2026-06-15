@@ -21,10 +21,17 @@ import type {
 // --- Known effectful imports (node built-ins with IO) ---
 
 const EFFECTFUL_MODULES = new Set([
+	"@prisma/client",
+	"better-sqlite3",
 	"fs",
 	"node:fs",
 	"fs/promises",
 	"node:fs/promises",
+	"ioredis",
+	"mongodb",
+	"mongoose",
+	"mysql",
+	"mysql2",
 	"net",
 	"node:net",
 	"http",
@@ -45,6 +52,10 @@ const EFFECTFUL_MODULES = new Set([
 	"node:cluster",
 	"worker_threads",
 	"node:worker_threads",
+	"pg",
+	"postgres",
+	"redis",
+	"sqlite3",
 ]);
 
 // --- Known effectful global identifiers ---
@@ -100,8 +111,8 @@ export function classifyFunction(
 	);
 
 	// Collect file-level import information
-	const effectfulImports = collectEffectfulImports(sourceFile);
 	const importedIdentifiers = collectImportedIdentifiers(sourceFile);
+	const effectfulImports = collectEffectfulBindings(sourceFile, importedIdentifiers);
 
 	// Find the target function node
 	const functionNode = findFunctionNode(sourceFile, functionName);
@@ -240,7 +251,10 @@ export function classifyTargets(inputs: ClassificationInput[]): ClassificationRe
  * Collect all effectful module imports from the file.
  * Returns a set of local binding names that come from effectful modules.
  */
-function collectEffectfulImports(sourceFile: ts.SourceFile): Set<string> {
+function collectEffectfulBindings(
+	sourceFile: ts.SourceFile,
+	importedIdentifiers: Map<string, string>,
+): Set<string> {
 	const effectfulBindings = new Set<string>();
 
 	for (const statement of sourceFile.statements) {
@@ -270,6 +284,30 @@ function collectEffectfulImports(sourceFile: ts.SourceFile): Set<string> {
 			} else if (ts.isNamespaceImport(clause.namedBindings)) {
 				effectfulBindings.add(clause.namedBindings.name.text);
 			}
+		}
+	}
+
+	let changed = true;
+	while (changed) {
+		changed = false;
+		for (const statement of sourceFile.statements) {
+			if (!ts.isVariableStatement(statement)) continue;
+
+			for (const decl of statement.declarationList.declarations) {
+				if (!ts.isIdentifier(decl.name) || !decl.initializer) continue;
+				if (effectfulBindings.has(decl.name.text)) continue;
+
+				if (isEffectfulExpression(decl.initializer, sourceFile, effectfulBindings)) {
+					effectfulBindings.add(decl.name.text);
+					changed = true;
+				}
+			}
+		}
+	}
+
+	for (const [identifier, moduleName] of importedIdentifiers.entries()) {
+		if (EFFECTFUL_MODULES.has(moduleName)) {
+			effectfulBindings.add(identifier);
 		}
 	}
 
@@ -389,6 +427,51 @@ function checkEffectfulImportUsage(
 
 	visit(functionNode);
 	return reasons;
+}
+
+function isEffectfulExpression(
+	expression: ts.Expression,
+	sourceFile: ts.SourceFile,
+	effectfulBindings: Set<string>,
+): boolean {
+	if (ts.isIdentifier(expression)) {
+		return effectfulBindings.has(expression.text);
+	}
+
+	if (ts.isAwaitExpression(expression)) {
+		return isEffectfulExpression(expression.expression, sourceFile, effectfulBindings);
+	}
+
+	if (ts.isCallExpression(expression) || ts.isNewExpression(expression)) {
+		return isEffectfulCallee(expression.expression, sourceFile, effectfulBindings);
+	}
+
+	if (ts.isPropertyAccessExpression(expression)) {
+		return isEffectfulCallee(expression, sourceFile, effectfulBindings);
+	}
+
+	return false;
+}
+
+function isEffectfulCallee(
+	expression: ts.Expression,
+	sourceFile: ts.SourceFile,
+	effectfulBindings: Set<string>,
+): boolean {
+	if (ts.isIdentifier(expression)) {
+		return effectfulBindings.has(expression.text);
+	}
+
+	if (ts.isPropertyAccessExpression(expression)) {
+		const root = getPropertyAccessRoot(expression);
+		if (root && effectfulBindings.has(root)) {
+			return true;
+		}
+		const text = getPropertyAccessText(expression, sourceFile);
+		return text !== undefined && EFFECTFUL_CALL_PATTERNS.has(text);
+	}
+
+	return false;
 }
 
 /**
@@ -696,6 +779,16 @@ function getPropertyAccessText(
 	}
 
 	return undefined;
+}
+
+function getPropertyAccessRoot(node: ts.PropertyAccessExpression): string | undefined {
+	let current: ts.Expression = node;
+
+	while (ts.isPropertyAccessExpression(current)) {
+		current = current.expression;
+	}
+
+	return ts.isIdentifier(current) ? current.text : undefined;
 }
 
 function collectLocalDeclarations(node: ts.Node, declarations: Set<string>): void {

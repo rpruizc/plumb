@@ -38,6 +38,35 @@ export class GithubAdapter implements GithubPort {
 		return response.data as unknown as string;
 	}
 
+	async getFileContent(job: AnalysisJob, filePath: string, ref: string): Promise<string | null> {
+		const octokit = this.getOctokit(job.installationId);
+		const [owner, repo] = job.repoFullName.split("/") as [string, string];
+
+		try {
+			const response = await octokit.rest.repos.getContent({
+				owner,
+				repo,
+				path: filePath,
+				ref,
+			});
+
+			const data = response.data;
+			if (Array.isArray(data) || data.type !== "file") {
+				return null;
+			}
+			if (data.encoding !== "base64" || typeof data.content !== "string") {
+				return null;
+			}
+
+			return Buffer.from(data.content, "base64").toString("utf8");
+		} catch (error) {
+			if (isNotFoundError(error)) {
+				return null;
+			}
+			throw error;
+		}
+	}
+
 	async upsertComment(job: AnalysisJob, body: string): Promise<void> {
 		const octokit = this.getOctokit(job.installationId);
 		const [owner, repo] = job.repoFullName.split("/") as [string, string];
@@ -99,4 +128,13 @@ export class GithubAdapter implements GithubPort {
 
 		return comments.data.find((c) => c.body?.startsWith(COMMENT_MARKER));
 	}
+}
+
+function isNotFoundError(error: unknown): boolean {
+	return (
+		typeof error === "object" &&
+		error !== null &&
+		"status" in error &&
+		(error as { status?: unknown }).status === 404
+	);
 }

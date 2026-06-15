@@ -15,6 +15,7 @@ import {
 	type BehavioralDiff,
 	type ClassificationInput,
 	type ClassifiedTarget,
+	type ClusterSummaryInput,
 	type DiffEntry,
 	type ExecutionRecord,
 	type FlakeFilterInput,
@@ -23,11 +24,13 @@ import {
 	type GithubPort,
 	type InputGenConfig,
 	type LLMPort,
+	type LLMSummaryResult,
 	type ReportContext,
 	type ReportLLMPort,
 	type ReportedChange,
 	type SandboxPort,
 	type StorePort,
+	classifyFunction,
 	classifyTargets,
 	clusterAndMinimize,
 	computeChangeIdentity,
@@ -37,6 +40,7 @@ import {
 	filterNoise,
 	generateInputs,
 	generateReport,
+	parseDiff,
 	renderComment,
 } from "@plumb/core";
 import type { AnalysisJob, SingleExecutionResult, SourceFileMap } from "@plumb/schemas";
@@ -78,9 +82,18 @@ export function computeSeed(job: AnalysisJob): number {
 
 // --- Helper: adapt LLMPort to ReportLLMPort ---
 
-function toReportLLMPort(llm: LLMPort): ReportLLMPort {
+function toReportLLMPort(
+	llm: LLMPort & {
+		summarizeClusterWithTokens?: (cluster: ClusterSummaryInput) => Promise<LLMSummaryResult>;
+	},
+): ReportLLMPort {
 	return {
 		async summarizeCluster(cluster) {
+			// Use the new method if available
+			if (llm.summarizeClusterWithTokens) {
+				return await llm.summarizeClusterWithTokens(cluster);
+			}
+			// Fallback to old method
 			const summary = await llm.summarizeCluster({
 				functionName: cluster.functionName,
 				minimalInput: cluster.minimalInput,
@@ -146,20 +159,15 @@ export async function runPipeline(ctx: PipelineContext): Promise<PipelineResult>
 		}
 
 		// === Stage 2: detectChanges ===
-		// Note: detectChanges needs head source files. For the pipeline,
-		// we derive source from the diff's file paths by fetching them via github adapter.
-		// However, since GithubPort only has getDiff and upsertComment,
-		// we extract head sources from the diff itself if possible,
-		// or pass empty sources (the diff alone + head sources from the adapter).
-		// In practice, the diff.patch has enough info for file detection,
-		// and detectChanges needs headSources. We'll use the raw diff to get file paths,
-		// then build source map from the diff content for now.
-		// TODO: In production, GithubPort would expose getFileContent.
-		// For the MVP, we pass the head source map extracted from the diff.
 		let headSources: SourceFileMap;
 		try {
-			headSources = extractHeadSourcesFromDiff(rawDiff);
-		} catch {
+			const changedFilePaths = getChangedFilePaths(rawDiff);
+			headSources = await loadSourceFiles(github, job, changedFilePaths, job.headSha);
+			if (Object.keys(headSources).length === 0) {
+				headSources = extractHeadSourcesFromDiff(rawDiff);
+			}
+		} catch (err) {
+			errors.push(`load head sources failed: ${(err as Error).message}`);
 			headSources = {};
 		}
 
@@ -209,11 +217,12 @@ export async function runPipeline(ctx: PipelineContext): Promise<PipelineResult>
 				sourceCode: headSources[t.filePath] ?? "",
 			}));
 			const classification = classifyTargets(classificationInputs);
-			analyzableTargets = classification.targets.filter(
-				(t) => t.classification === "pure" || t.classification === "nondeterministic",
-			);
+			const nondeterministicCount = classification.targets.filter(
+				(t) => t.classification === "nondeterministic",
+			).length;
+			analyzableTargets = classification.targets.filter((t) => t.classification === "pure");
 			analyzableCount = analyzableTargets.length;
-			skippedCount += classification.skippedCount;
+			skippedCount += classification.skippedCount + nondeterministicCount;
 		} catch (err) {
 			errors.push(`classifyPurity failed: ${(err as Error).message}`);
 			// Fall through with all targets as analyzable (conservative)
@@ -226,8 +235,42 @@ export async function runPipeline(ctx: PipelineContext): Promise<PipelineResult>
 			analyzableCount = analyzableTargets.length;
 		}
 
+		// === Stage 4: load/validate base sources ===
+		let baseSources: SourceFileMap = {};
+		try {
+			const targetFilePaths = Array.from(
+				new Set(analyzableTargets.map((target) => target.filePath)),
+			);
+			baseSources = await loadSourceFiles(github, job, targetFilePaths, job.baseSha);
+		} catch (err) {
+			errors.push(`load base sources failed: ${(err as Error).message}`);
+		}
+
+		const executableTargets: ClassifiedTarget[] = [];
+		for (const target of analyzableTargets) {
+			const baseCode = baseSources[target.filePath] ?? extractBaseSource(rawDiff, target.filePath);
+			if (baseCode === undefined) {
+				skippedCount++;
+				continue;
+			}
+
+			const baseClassification = classifyFunction({
+				functionName: target.functionName,
+				filePath: target.filePath,
+				sourceCode: baseCode,
+			});
+			if (baseClassification.classification !== "pure") {
+				skippedCount++;
+				continue;
+			}
+
+			executableTargets.push(target);
+		}
+		analyzableTargets = executableTargets;
+		analyzableCount = analyzableTargets.length;
+
 		if (analyzableTargets.length === 0) {
-			await github.upsertComment(job, renderNoChangesComment(job, skippedCount));
+			await github.upsertComment(job, renderNoChangesComment(job, skippedCount, 0));
 			return makeResult("complete", start, {
 				analyzableCount: 0,
 				skippedCount,
@@ -237,7 +280,7 @@ export async function runPipeline(ctx: PipelineContext): Promise<PipelineResult>
 			});
 		}
 
-		// === Stage 4: generateInputs ===
+		// === Stage 5: generateInputs ===
 		const inputGenConfig: InputGenConfig = {
 			batchSize: 20,
 			seed,
@@ -265,32 +308,41 @@ export async function runPipeline(ctx: PipelineContext): Promise<PipelineResult>
 			}
 		}
 
-		// === Stage 5: executeDual ===
+		// === Stage 6: executeDual ===
 		const flakeInputs: FlakeFilterInput[] = [];
 		for (const target of analyzableTargets) {
 			const key = `${target.filePath}::${target.functionName}`;
 			const inputs = targetInputs.get(key) ?? [[]];
 
 			try {
-				// Get base and head function code from the diff/sources
-				const headCode = headSources[target.filePath] ?? "";
-				const baseCode = extractBaseSource(rawDiff, target.filePath, headCode);
+				const headCode = headSources[target.filePath];
+				const baseCode =
+					baseSources[target.filePath] ?? extractBaseSource(rawDiff, target.filePath);
+
+				if (headCode === undefined) {
+					errors.push(`executeDual skipped for ${target.functionName}: head source missing`);
+					continue;
+				}
+				if (baseCode === undefined) {
+					errors.push(`executeDual skipped for ${target.functionName}: base source missing`);
+					continue;
+				}
 
 				// Execute base twice (for flake detection) and head once
 				const baseRun1 = await sandbox.execute({
 					functionCode: baseCode,
 					functionName: target.functionName,
-					inputs: inputs.map((i) => (i.length === 1 ? i[0] : i)),
+					inputs,
 				});
 				const baseRun2 = await sandbox.execute({
 					functionCode: baseCode,
 					functionName: target.functionName,
-					inputs: inputs.map((i) => (i.length === 1 ? i[0] : i)),
+					inputs,
 				});
 				const headRun = await sandbox.execute({
 					functionCode: headCode,
 					functionName: target.functionName,
-					inputs: inputs.map((i) => (i.length === 1 ? i[0] : i)),
+					inputs,
 				});
 
 				flakeInputs.push({
@@ -439,8 +491,11 @@ export async function runPipeline(ctx: PipelineContext): Promise<PipelineResult>
 			// Map change IDs to their identity hashes for the filter
 			const labelMap = new Map<string, string>();
 			for (let i = 0; i < report.changes.length; i++) {
-				const change = report.changes[i]!;
-				const identity = changeIdentities[i]!;
+				const change = report.changes[i];
+				const identity = changeIdentities[i];
+				if (!change || !identity) {
+					continue;
+				}
 				const label = labels.get(identity);
 				if (label) {
 					labelMap.set(change.id, label);
@@ -638,7 +693,7 @@ function renderNoChangesComment(
 	return [
 		`**Plumb** — no behavioral changes detected in ${analyzed} (${skippedCount} skipped)`,
 		"",
-		`---`,
+		"---",
 		`<sub>Plumb · ${job.headSha.slice(0, 7)}</sub>`,
 	].join("\n");
 }
@@ -649,7 +704,7 @@ function renderFallbackComment(job: AnalysisJob, changesFound: number, errors: s
 		"",
 		`<details><summary>Errors</summary>\n\n${errors.map((e) => `- ${e}`).join("\n")}\n\n</details>`,
 		"",
-		`---`,
+		"---",
 		`<sub>Plumb · ${job.headSha.slice(0, 7)}</sub>`,
 	].join("\n");
 }
@@ -669,13 +724,50 @@ function toExecutionRecords(results: SingleExecutionResult[]): ExecutionRecord[]
 	}));
 }
 
+function getChangedFilePaths(rawDiff: string): string[] {
+	return Array.from(
+		new Set(
+			parseDiff(rawDiff)
+				.map((file) => file.filePath)
+				.filter(Boolean),
+		),
+	).sort();
+}
+
+async function loadSourceFiles(
+	github: GithubPort,
+	job: AnalysisJob,
+	filePaths: string[],
+	ref: string,
+): Promise<SourceFileMap> {
+	const getFileContent = github.getFileContent?.bind(github);
+	if (!getFileContent) {
+		return {};
+	}
+
+	const entries = await Promise.all(
+		filePaths.map(async (filePath) => {
+			const content = await getFileContent(job, filePath, ref);
+			return [filePath, content] as const;
+		}),
+	);
+
+	const sources: SourceFileMap = {};
+	for (const [filePath, content] of entries) {
+		if (content !== null) {
+			sources[filePath] = content;
+		}
+	}
+	return sources;
+}
+
 /**
  * Extract head source files from a unified diff.
  * Reconstructs the head version by parsing the diff hunks.
  * For the MVP, this is a simplified extraction — the real implementation
  * would fetch files from GitHub.
  */
-function extractHeadSourcesFromDiff(rawDiff: string): SourceFileMap {
+function extractHeadSourcesFromDiff(_rawDiff: string): SourceFileMap {
 	// This is a simplified approach: we can't fully reconstruct sources from diffs alone.
 	// In practice, the pipeline would fetch head file contents from GitHub.
 	// For now, return an empty map — the pipeline test will inject sources directly.
@@ -684,13 +776,12 @@ function extractHeadSourcesFromDiff(rawDiff: string): SourceFileMap {
 
 /**
  * Extract base source code for a file by reverse-applying the diff.
- * Simplified: returns head code as fallback.
+ * The worker fetches base source through GithubPort when available; this fallback
+ * remains for older fake adapters and intentionally returns undefined so we do
+ * not compare head against itself.
  */
-function extractBaseSource(_rawDiff: string, _filePath: string, headCode: string): string {
-	// In a real implementation, we'd fetch the base version from GitHub
-	// or reverse-apply the diff. For now, return headCode as the base code
-	// is only used for flake detection (base-vs-base comparison).
-	return headCode;
+function extractBaseSource(_rawDiff: string, _filePath: string): string | undefined {
+	return undefined;
 }
 
 /**

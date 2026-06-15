@@ -112,6 +112,31 @@ describe("SandboxAdapter", () => {
 			expect(results[0]!.status).toBe("success");
 			expect(results[0]!.returnValue).toBe(10);
 		});
+
+		it("executes exported TypeScript source after transpilation", async () => {
+			const results = await adapter.execute({
+				functionCode: `export interface Item {
+					price: number;
+					quantity: number;
+				}
+
+				export function computeTotal(items: Item[]): number {
+					if (items.length === 0) {
+						throw new Error("EmptyCartError");
+					}
+					return items.reduce((sum, item) => sum + item.price * item.quantity, 0);
+				}`,
+				functionName: "computeTotal",
+				inputs: [[[]], [[{ price: 5, quantity: 2 }]]],
+				timeoutMs: 5000,
+			});
+
+			expect(results).toHaveLength(2);
+			expect(results[0]!.status).toBe("error");
+			expect(results[0]!.error?.message).toBe("EmptyCartError");
+			expect(results[1]!.status).toBe("success");
+			expect(results[1]!.returnValue).toBe(10);
+		});
 	});
 
 	describe("executeDual (base vs head)", () => {

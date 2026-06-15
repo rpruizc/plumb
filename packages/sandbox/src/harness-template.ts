@@ -19,16 +19,30 @@ export function generateHarnessScript(
 	inputs: unknown[],
 ): string {
 	const serializedInputs = JSON.stringify(inputs);
+	const serializedFunctionName = JSON.stringify(functionName);
 
 	return `
 "use strict";
 
 const inputs = ${serializedInputs};
+const __functionName = ${serializedFunctionName};
 
 // Define the function in an isolated scope
 const __fn = (() => {
+  const exports = {};
+  const module = { exports };
   ${functionCode}
-  return ${functionName};
+  const exported = exports[__functionName] ?? module.exports?.[__functionName];
+  if (typeof exported === "function") {
+    return exported;
+  }
+  if (/^[A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)*$/.test(__functionName)) {
+    const localValue = eval(__functionName);
+    if (typeof localValue === "function") {
+      return localValue;
+    }
+  }
+  throw new Error("Function not found: " + __functionName);
 })();
 
 async function runAll() {

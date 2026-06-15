@@ -157,6 +157,9 @@ importers:
       '@plumb/schemas':
         specifier: workspace:*
         version: link:../schemas
+      typescript:
+        specifier: ~5.6.0
+        version: 5.6.3
 
   packages/schemas:
     dependencies:

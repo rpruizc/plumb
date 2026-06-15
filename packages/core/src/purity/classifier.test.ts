@@ -74,6 +74,28 @@ export function loadConfig(path: string): Record<string, unknown> {
 }
 `;
 
+const PG_DB_USER_SOURCE = `import { Pool } from "pg";
+
+const pool = new Pool();
+
+export async function getUser(id: number) {
+\tconst result = await pool.query("SELECT * FROM users WHERE id = $1", [id]);
+\treturn result.rows[0] ?? null;
+}
+
+export async function createUser(name: string, email: string) {
+\tconst result = await pool.query(
+\t\t"INSERT INTO users (name, email) VALUES ($1, $2) RETURNING *",
+\t\t[name, email],
+\t);
+\treturn result.rows[0];
+}
+
+export async function deleteUser(id: number) {
+\tawait pool.query("DELETE FROM users WHERE id = $1", [id]);
+}
+`;
+
 const TIME_UTILS_SOURCE = `export function getGreeting(): string {
 	const hour = new Date().getHours();
 	if (hour < 12) return "Good morning";
@@ -233,6 +255,17 @@ export function startServer(): void {
 
 			expect(result.classification).toBe("effectful");
 			expect(result.reasons.some((r) => r.includes("node:http"))).toBe(true);
+		});
+
+		it("classifies pg Pool handles as effectful", () => {
+			for (const functionName of ["getUser", "createUser", "deleteUser"]) {
+				const result = classifyFunction({
+					functionName,
+					filePath: "src/db-user.ts",
+					sourceCode: PG_DB_USER_SOURCE,
+				});
+				expect(result.classification).toBe("effectful");
+			}
 		});
 
 		it("classifies function with child_process import as effectful", () => {

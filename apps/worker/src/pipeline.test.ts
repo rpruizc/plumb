@@ -96,6 +96,46 @@ export function formatPrice(amount: number): string {
 }
 `;
 
+const INTENDED_CHANGE_DIFF = `diff --git a/src/cart.ts b/src/cart.ts
+index abc1234..def5678 100644
+--- a/src/cart.ts
++++ b/src/cart.ts
+@@ -12,7 +12,7 @@ export function computeTotal(items: Item[]): number {
+ }
+ 
+ export function applyDiscount(total: number, discountPercent: number): number {
+-\tif (discountPercent < 0 || discountPercent > 100) {
++\tif (discountPercent < 0 || discountPercent > 50) {
+ \t\tthrow new Error("InvalidDiscountError");
+ \t}
+ \treturn total * (1 - discountPercent / 100);
+`;
+
+const INTENDED_CHANGE_HEAD_SOURCE = `export interface Item {
+\tname: string;
+\tprice: number;
+\tquantity: number;
+}
+
+export function computeTotal(items: Item[]): number {
+\tif (items.length === 0) {
+\t\tthrow new Error("EmptyCartError");
+\t}
+\treturn items.reduce((sum, item) => sum + item.price * item.quantity, 0);
+}
+
+export function applyDiscount(total: number, discountPercent: number): number {
+\tif (discountPercent < 0 || discountPercent > 50) {
+\t\tthrow new Error("InvalidDiscountError");
+\t}
+\treturn total * (1 - discountPercent / 100);
+}
+
+export function formatPrice(amount: number): string {
+\treturn \`$\${amount.toFixed(2)}\`;
+}
+`;
+
 // --- Fake job ---
 
 const fakeJob: AnalysisJob = {
@@ -113,11 +153,14 @@ function createFakeGithub() {
 	const comments: string[] = [];
 	const checks: Array<{ conclusion: string; summary: string }> = [];
 	let diffToReturn = PLANTED_REGRESSION_DIFF;
+	let headSources = new Map<string, string>([["src/cart.ts", HEAD_SOURCE]]);
+	let baseSources = new Map<string, string>([["src/cart.ts", BASE_SOURCE]]);
 
 	const adapter: GithubPort & {
 		comments: string[];
 		checks: typeof checks;
 		setDiff: (d: string) => void;
+		setSources: (sources: { head?: Record<string, string>; base?: Record<string, string> }) => void;
 		setCheckStatus: (
 			job: AnalysisJob,
 			conclusion: "success" | "failure",
@@ -129,8 +172,25 @@ function createFakeGithub() {
 		setDiff(d: string) {
 			diffToReturn = d;
 		},
+		setSources(sources: { head?: Record<string, string>; base?: Record<string, string> }) {
+			if (sources.head) {
+				headSources = new Map(Object.entries(sources.head));
+			}
+			if (sources.base) {
+				baseSources = new Map(Object.entries(sources.base));
+			}
+		},
 		async getDiff(_job: AnalysisJob): Promise<string> {
 			return diffToReturn;
+		},
+		async getFileContent(_job: AnalysisJob, filePath: string, ref: string): Promise<string | null> {
+			if (ref === fakeJob.headSha) {
+				return headSources.get(filePath) ?? null;
+			}
+			if (ref === fakeJob.baseSha) {
+				return baseSources.get(filePath) ?? null;
+			}
+			return null;
 		},
 		async upsertComment(_job: AnalysisJob, body: string): Promise<void> {
 			comments.push(body);
@@ -160,7 +220,8 @@ function createFakeSandbox() {
 			const isBase = functionCode.includes("EmptyCartError");
 
 			return inputs.map((input) => {
-				const items = Array.isArray(input) ? input : [];
+				const args = Array.isArray(input) ? input : [input];
+				const items = Array.isArray(args[0]) ? args[0] : [];
 
 				if (functionName === "computeTotal") {
 					if (items.length === 0 && isBase) {
@@ -194,6 +255,26 @@ function createFakeSandbox() {
 							durationMs: 1,
 						};
 					}
+				}
+
+				if (functionName === "applyDiscount") {
+					const total = typeof args[0] === "number" ? args[0] : 0;
+					const discountPercent = typeof args[1] === "number" ? args[1] : 0;
+					const maxDiscount = functionCode.includes("discountPercent > 50") ? 50 : 100;
+					if (discountPercent < 0 || discountPercent > maxDiscount) {
+						return {
+							input,
+							status: "error" as const,
+							error: { type: "Error", message: "InvalidDiscountError" },
+							durationMs: 1,
+						};
+					}
+					return {
+						input,
+						status: "success" as const,
+						returnValue: total * (1 - discountPercent / 100),
+						durationMs: 1,
+					};
 				}
 
 				// Default: success with undefined
@@ -383,196 +464,39 @@ describe("runPipeline", () => {
 	}
 
 	it("completes with status 'complete' and detects the planted regression", async () => {
-		// For this test, we need to work around the fact that the pipeline
-		// can't extract head sources from the diff alone.
-		// We'll create a fake github that returns a diff, and the pipeline will
-		// detect that no sources are available and report 0 changes.
-		// This tests the "no analyzable targets" path correctly.
 		const ctx = createContext();
 		const result = await runPipeline(ctx);
 
-		// The pipeline returns complete because it handled the case gracefully
 		expect(result.status).toBe("complete");
-		// A comment was posted
+		expect(result.analyzableCount).toBeGreaterThan(0);
+		expect(result.changesFound).toBeGreaterThan(0);
+		expect(result.changesSurfaced).toBeGreaterThan(0);
+		expect(result.llmCost.calls).toBeGreaterThan(0);
 		expect(ctx._fakeGithub.comments.length).toBeGreaterThan(0);
+		expect(ctx._fakeGithub.comments[ctx._fakeGithub.comments.length - 1]).toContain("computeTotal");
+		expect(ctx._fakeGithub.comments[ctx._fakeGithub.comments.length - 1]).toContain(
+			"stopped_throwing",
+		);
+		expect(ctx._fakeStore.changes.length).toBeGreaterThan(0);
 	});
 
-	it("detects planted regression when head sources are available via the pipeline", async () => {
-		// To properly test end-to-end, we need to provide head sources.
-		// We'll create a custom github adapter that makes getDiff return a diff
-		// AND test the pipeline's internal stages by calling them in sequence.
-		// This test verifies the pipeline wiring works when all stages can proceed.
-
+	it("detects the intended-change discount cap fixture instead of reporting clean", async () => {
 		const fakeGithub = createFakeGithub();
-		const fakeSandbox = createFakeSandbox();
-		const fakeLLM = createFakeLLM();
-		const fakeStore = createFakeStore();
-
-		// We'll directly invoke the pipeline stages to verify the wiring logic
-		// This is effectively what the pipeline does, but with injected sources.
-		const {
-			detectChanges,
-			classifyTargets,
-			generateInputs,
-			filterFlaky,
-			computeDiffs,
-			clusterAndMinimize,
-			generateReport,
-			filterNoise,
-			renderComment,
-			computeChangeIdentity,
-		} = await import("@plumb/core");
-
-		// Stage 1: detect changes with proper sources
-		const headSources: Record<string, string> = { "src/cart.ts": HEAD_SOURCE };
-		const detection = detectChanges(PLANTED_REGRESSION_DIFF, headSources);
-
-		expect(detection.targets.length).toBeGreaterThan(0);
-		expect(detection.targets.some((t) => t.functionName === "computeTotal")).toBe(true);
-
-		// Stage 2: classify purity
-		const classInputs = detection.targets.map((t) => ({
-			functionName: t.functionName,
-			filePath: t.filePath,
-			sourceCode: headSources[t.filePath] ?? "",
-		}));
-		const classification = classifyTargets(classInputs);
-		const analyzableTargets = classification.targets.filter(
-			(t) => t.classification === "pure" || t.classification === "nondeterministic",
-		);
-		expect(analyzableTargets.length).toBeGreaterThan(0);
-
-		// Stage 3: generate inputs
-		const inputConfig = {
-			batchSize: 20,
-			seed: computeSeed(fakeJob),
-			maxLlmInputs: 5,
-			maxDepth: 10,
-		};
-		const computeTotalTarget = detection.targets.find((t) => t.functionName === "computeTotal")!;
-		// Parse signature: "computeTotal(items: Item[]): number"
-		const sigMatch = computeTotalTarget.signature.match(/\(([^)]*)\)/);
-		const params = sigMatch?.[1]
-			? sigMatch[1].split(",").map((p) => {
-					const [name, ...rest] = p.trim().split(":");
-					return { name: name!.trim(), typeString: rest.join(":").trim() };
-				})
-			: [];
-
-		const inputResult = await generateInputs(
-			{ functionName: "computeTotal", parameters: params },
-			inputConfig,
-			fakeLLM,
-		);
-		expect(inputResult.inputs.length).toBeGreaterThan(0);
-
-		// Stage 4: execute in sandbox
-		// Execute base twice + head once for flake detection
-		const inputs = inputResult.inputs.map((i) => (i.length === 1 ? i[0] : i));
-		const baseRun1 = await fakeSandbox.execute({
-			functionCode: BASE_SOURCE,
-			functionName: "computeTotal",
-			inputs,
-		});
-		const baseRun2 = await fakeSandbox.execute({
-			functionCode: BASE_SOURCE,
-			functionName: "computeTotal",
-			inputs,
-		});
-		const headRun = await fakeSandbox.execute({
-			functionCode: HEAD_SOURCE,
-			functionName: "computeTotal",
-			inputs,
+		fakeGithub.setDiff(INTENDED_CHANGE_DIFF);
+		fakeGithub.setSources({
+			head: { "src/cart.ts": INTENDED_CHANGE_HEAD_SOURCE },
+			base: { "src/cart.ts": BASE_SOURCE },
 		});
 
-		// Stage 5: filter flaky
-		const toRecords = (results: SingleExecutionResult[]): ExecutionRecord[] =>
-			results.map((r) => ({
-				input: r.input,
-				result: {
-					status: r.status as "success" | "error" | "timeout",
-					...(r.returnValue !== undefined && { returnValue: r.returnValue }),
-					...(r.error && { error: r.error }),
-				},
-			}));
-		const flakeInput = {
-			functionName: "computeTotal",
-			baseRun1: toRecords(baseRun1),
-			baseRun2: toRecords(baseRun2),
-			headRun: toRecords(headRun),
-		};
-		const flakeOutput = filterFlaky(flakeInput);
-		expect(flakeOutput.deterministicInputs.length).toBeGreaterThan(0);
+		const ctx = createContext({ github: fakeGithub });
+		const result = await runPipeline(ctx);
 
-		// Stage 6: compute diffs
-		const diffEntries = flakeOutput.deterministicInputs.map((entry) => ({
-			input: entry.input,
-			functionName: "computeTotal",
-			baseResult: entry.baseResult,
-			headResult: entry.headResult,
-		}));
-		const diffs = computeDiffs(diffEntries);
-
-		// The planted regression: empty array, base throws, head returns 0
-		expect(diffs.length).toBeGreaterThan(0);
-		const plantedDiff = diffs.find(
-			(d) => d.functionName === "computeTotal" && d.diffKind === "stopped_throwing",
-		);
-		expect(plantedDiff).toBeDefined();
-
-		// Stage 7: cluster and minimize
-		const clusters = clusterAndMinimize(diffs);
-		expect(clusters.length).toBeGreaterThan(0);
-
-		// Stage 8: generate report
-		const reportContext = {
-			repoFullName: fakeJob.repoFullName,
-			prNumber: fakeJob.prNumber,
-			headSha: fakeJob.headSha,
-			analyzableCount: analyzableTargets.length,
-			skippedCount: classification.skippedCount,
-			totalFunctions: detection.targets.length,
-			seed: computeSeed(fakeJob),
-		};
-		const reportLLMPort = {
-			async summarizeCluster(input: any) {
-				const summary = await fakeLLM.summarizeCluster(input);
-				return { summary, inputTokens: 10, outputTokens: 20 };
-			},
-		};
-		const report = await generateReport(clusters, reportContext, reportLLMPort);
-		expect(report.changes.length).toBeGreaterThan(0);
-
-		// Stage 9: filter noise
-		const noiseResult = filterNoise({
-			changes: report.changes,
-			labels: new Map(), // no labels
-			confidenceThreshold: 0.5,
-		});
-		expect(noiseResult.surfaced.length).toBeGreaterThan(0);
-
-		// Stage 10: render comment
-		const filteredReport = { ...report, changes: noiseResult.surfaced };
-		const comment = renderComment(filteredReport);
-		expect(comment).toContain("computeTotal");
-		expect(comment).toContain("Plumb");
-
-		// Stage 11: upsert comment
-		await fakeGithub.upsertComment(fakeJob, comment);
-		expect(fakeGithub.comments.length).toBe(1);
-		expect(fakeGithub.comments[0]).toContain("computeTotal");
-
-		// Stage 12: persist
-		const runId = await fakeStore.persistRun({
-			repoId: fakeJob.repoId,
-			prNumber: fakeJob.prNumber,
-			headSha: fakeJob.headSha,
-			seed: computeSeed(fakeJob),
-			status: "complete",
-			analyzableCount: analyzableTargets.length,
-			skippedCount: classification.skippedCount,
-		});
-		expect(runId).toBe(1);
+		expect(result.status).toBe("complete");
+		expect(result.analyzableCount).toBe(1);
+		expect(result.changesFound).toBeGreaterThan(0);
+		expect(result.changesSurfaced).toBeGreaterThan(0);
+		expect(fakeGithub.comments[fakeGithub.comments.length - 1]).toContain("applyDiscount");
+		expect(fakeGithub.comments[fakeGithub.comments.length - 1]).toContain("started_throwing");
 	});
 
 	it("produces deterministic results with same seed", async () => {
@@ -624,10 +548,11 @@ describe("runPipeline", () => {
 		const ctx = createContext({ sandbox: failingSandbox });
 		const result = await runPipeline(ctx);
 
-		// Without head sources, the pipeline will take the "no analyzable targets" path.
-		// It should still complete or produce partial
-		expect(["complete", "partial", "failed"]).toContain(result.status);
+		expect(result.status).toBe("partial");
 		expect(ctx._fakeGithub.comments.length).toBeGreaterThan(0);
+		expect(ctx._fakeGithub.comments[ctx._fakeGithub.comments.length - 1]).toContain(
+			"Sandbox execution failed",
+		);
 	});
 
 	it("does not block merge in comment mode", async () => {
@@ -638,12 +563,8 @@ describe("runPipeline", () => {
 		expect(ctx._fakeGithub.checks.length).toBe(0);
 	});
 
-	it("blocks merge in block mode when a regression label exists", async () => {
-		// This test needs the pipeline to surface changes AND have a regression label.
-		// Since the pipeline can't get head sources from the fake getDiff,
-		// it won't find any changes. We test the block mode logic path indirectly.
+	it("sets a success check in block mode when no surfaced change is labeled regression", async () => {
 		const fakeStore = createFakeStore();
-		// Pre-set a regression label for a known identity
 		fakeStore.setLabelForIdentity("test-identity", "regression");
 
 		const ctx = createContext({
@@ -652,9 +573,10 @@ describe("runPipeline", () => {
 		});
 		const result = await runPipeline(ctx);
 
-		// In comment mode, no check status is set because there are no surfaced changes
-		// (due to no head sources). This verifies the pipeline doesn't crash.
 		expect(result.status).toBe("complete");
+		expect(ctx._fakeGithub.checks).toEqual([
+			{ conclusion: "success", summary: "Plumb analysis complete" },
+		]);
 	});
 
 	it("computeSeed is deterministic", () => {
@@ -690,9 +612,8 @@ describe("runPipeline", () => {
 	});
 
 	it("end-to-end planted regression via direct stage execution", async () => {
-		// This test exercises the full stage pipeline with properly injected sources,
-		// proving the wiring logic is correct even though the pipeline's source extraction
-		// from diffs is simplified.
+		// This lower-level test pins the fixture's semantic behavior independently
+		// of the worker orchestration.
 		const fakeSandbox = createFakeSandbox();
 		const { filterFlaky, computeDiffs, clusterAndMinimize, computeConfidence } = await import(
 			"@plumb/core"
@@ -713,10 +634,10 @@ describe("runPipeline", () => {
 		});
 
 		// Base throws EmptyCartError, head returns 0
-		expect(baseResults[0]!.status).toBe("error");
-		expect(baseResults[0]!.error?.message).toBe("EmptyCartError");
-		expect(headResults[0]!.status).toBe("success");
-		expect(headResults[0]!.returnValue).toBe(0);
+		expect(baseResults[0]?.status).toBe("error");
+		expect(baseResults[0]?.error?.message).toBe("EmptyCartError");
+		expect(headResults[0]?.status).toBe("success");
+		expect(headResults[0]?.returnValue).toBe(0);
 
 		// Flake filter (base-vs-base should be consistent)
 		const baseResults2 = await fakeSandbox.execute({
@@ -753,13 +674,13 @@ describe("runPipeline", () => {
 			})),
 		);
 		expect(diffs.length).toBe(1);
-		expect(diffs[0]!.diffKind).toBe("stopped_throwing");
-		expect(diffs[0]!.functionName).toBe("computeTotal");
+		expect(diffs[0]?.diffKind).toBe("stopped_throwing");
+		expect(diffs[0]?.functionName).toBe("computeTotal");
 
 		// Cluster
 		const clusters = clusterAndMinimize(diffs);
 		expect(clusters.length).toBe(1);
-		expect(clusters[0]!.functionName).toBe("computeTotal");
-		expect(clusters[0]!.diffKind).toBe("stopped_throwing");
+		expect(clusters[0]?.functionName).toBe("computeTotal");
+		expect(clusters[0]?.diffKind).toBe("stopped_throwing");
 	});
 });

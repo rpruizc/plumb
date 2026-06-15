@@ -39,9 +39,7 @@ export function buildArbitrary(node: TypeNode, depth = 0, maxDepth = 5): fc.Arbi
 
 		case "tuple":
 			if (node.elements.length === 0) return fc.constant([]);
-			return fc.tuple(
-				...node.elements.map((e) => buildArbitrary(e, depth + 1, maxDepth)),
-			);
+			return fc.tuple(...node.elements.map((e) => buildArbitrary(e, depth + 1, maxDepth)));
 
 		case "unknown":
 		case "any":
@@ -53,7 +51,9 @@ export function buildArbitrary(node: TypeNode, depth = 0, maxDepth = 5): fc.Arbi
 	}
 }
 
-function buildPrimitiveArbitrary(type: "number" | "string" | "boolean" | "null" | "undefined"): fc.Arbitrary<unknown> {
+function buildPrimitiveArbitrary(
+	type: "number" | "string" | "boolean" | "null" | "undefined",
+): fc.Arbitrary<unknown> {
 	switch (type) {
 		case "number":
 			return fc.oneof(
@@ -63,10 +63,7 @@ function buildPrimitiveArbitrary(type: "number" | "string" | "boolean" | "null" 
 				fc.constant(-0),
 			);
 		case "string":
-			return fc.oneof(
-				fc.string({ minLength: 0, maxLength: 50 }),
-				fc.constant(""),
-			);
+			return fc.oneof(fc.string({ minLength: 0, maxLength: 50 }), fc.constant(""));
 		case "boolean":
 			return fc.boolean();
 		case "null":
@@ -102,10 +99,9 @@ function buildObjectArbitrary(
 	const propertyArbs: Record<string, fc.Arbitrary<unknown>> = {};
 	for (const prop of properties) {
 		if (prop.optional) {
-			propertyArbs[prop.name] = fc.option(
-				buildArbitrary(prop.type, depth + 1, maxDepth),
-				{ nil: undefined },
-			);
+			propertyArbs[prop.name] = fc.option(buildArbitrary(prop.type, depth + 1, maxDepth), {
+				nil: undefined,
+			});
 		} else {
 			propertyArbs[prop.name] = buildArbitrary(prop.type, depth + 1, maxDepth);
 		}
@@ -120,11 +116,12 @@ function buildUnionArbitrary(
 	maxDepth: number,
 ): fc.Arbitrary<unknown> {
 	if (members.length === 0) return fc.constant(undefined);
-	if (members.length === 1) return buildArbitrary(members[0]!, depth + 1, maxDepth);
+	const [singleMember] = members;
+	if (singleMember !== undefined && members.length === 1) {
+		return buildArbitrary(singleMember, depth + 1, maxDepth);
+	}
 
-	return fc.oneof(
-		...members.map((m) => buildArbitrary(m, depth + 1, maxDepth)),
-	);
+	return fc.oneof(...members.map((m) => buildArbitrary(m, depth + 1, maxDepth)));
 }
 
 /**
@@ -157,10 +154,12 @@ export function getBoundaryValues(node: TypeNode): unknown[] {
 	}
 }
 
-function getPrimitiveBoundaries(type: "number" | "string" | "boolean" | "null" | "undefined"): unknown[] {
+function getPrimitiveBoundaries(
+	type: "number" | "string" | "boolean" | "null" | "undefined",
+): unknown[] {
 	switch (type) {
 		case "number":
-			return [0, -1, 1, Number.MAX_SAFE_INTEGER, Number.MIN_SAFE_INTEGER];
+			return [0, -1, 1, 49, 50, 51, 99, 100, 101, Number.MAX_SAFE_INTEGER, Number.MIN_SAFE_INTEGER];
 		case "string":
 			return ["", " "];
 		case "boolean":

@@ -4,12 +4,7 @@ import { buildArbitrary, getBoundaryValues } from "./arbitrary-builder.js";
 import { generateInputs } from "./generator.js";
 import { parseTypeString } from "./type-parser.js";
 import { validateValue } from "./type-validator.js";
-import type {
-	FunctionSignature,
-	InputGenConfig,
-	InputGenLLMPort,
-	TypeNode,
-} from "./types.js";
+import type { FunctionSignature, InputGenConfig, InputGenLLMPort, TypeNode } from "./types.js";
 
 // --- Helpers ---
 
@@ -118,8 +113,8 @@ describe("parseTypeString", () => {
 		expect(result.kind).toBe("object");
 		if (result.kind === "object") {
 			expect(result.properties).toHaveLength(1);
-			expect(result.properties[0]!.name).toBe("items");
-			expect(result.properties[0]!.type.kind).toBe("array");
+			expect(result.properties[0]?.name).toBe("items");
+			expect(result.properties[0]?.type.kind).toBe("array");
 		}
 	});
 
@@ -164,9 +159,7 @@ describe("buildArbitrary", () => {
 		const node: TypeNode = { kind: "array", element: { kind: "primitive", type: "number" } };
 		// Sample enough to hit the empty array from the oneof weighting
 		const values = fc.sample(buildArbitrary(node), { numRuns: 50, seed: 1 });
-		const hasEmpty = values.some(
-			(v) => Array.isArray(v) && v.length === 0,
-		);
+		const hasEmpty = values.some((v) => Array.isArray(v) && v.length === 0);
 		expect(hasEmpty).toBe(true);
 	});
 
@@ -286,6 +279,21 @@ describe("generateInputs", () => {
 		});
 
 		expect(hasEmptyArray).toBe(true);
+	});
+
+	it("batch for applyDiscount includes the 50-to-100 cap boundary", async () => {
+		const sig: FunctionSignature = {
+			functionName: "applyDiscount",
+			parameters: [
+				{ name: "total", typeString: "number" },
+				{ name: "discountPercent", typeString: "number" },
+			],
+		};
+		const config = makeConfig({ batchSize: 30, seed: 42 });
+
+		const result = await generateInputs(sig, config);
+
+		expect(result.inputs.some((args) => args[1] === 51 || args[1] === 100)).toBe(true);
 	});
 
 	it("generates correct number of inputs (up to batchSize)", async () => {
@@ -417,9 +425,7 @@ describe("validateValue", () => {
 	it("validates objects correctly", () => {
 		const objNode: TypeNode = {
 			kind: "object",
-			properties: [
-				{ name: "x", type: { kind: "primitive", type: "number" }, optional: false },
-			],
+			properties: [{ name: "x", type: { kind: "primitive", type: "number" }, optional: false }],
 		};
 		expect(validateValue({ x: 1 }, objNode)).toBe(true);
 		expect(validateValue({ x: "str" }, objNode)).toBe(false);
@@ -429,9 +435,7 @@ describe("validateValue", () => {
 	it("validates optional properties correctly", () => {
 		const objNode: TypeNode = {
 			kind: "object",
-			properties: [
-				{ name: "x", type: { kind: "primitive", type: "number" }, optional: true },
-			],
+			properties: [{ name: "x", type: { kind: "primitive", type: "number" }, optional: true }],
 		};
 		expect(validateValue({}, objNode)).toBe(true);
 		expect(validateValue({ x: 5 }, objNode)).toBe(true);
@@ -471,12 +475,9 @@ describe("property tests", () => {
 	it("all generated inputs for number type pass runtime type checking", () => {
 		const node = parseTypeString("number");
 		fc.assert(
-			fc.property(
-				buildArbitrary(node) as fc.Arbitrary<unknown>,
-				(value) => {
-					expect(validateValue(value, node)).toBe(true);
-				},
-			),
+			fc.property(buildArbitrary(node) as fc.Arbitrary<unknown>, (value) => {
+				expect(validateValue(value, node)).toBe(true);
+			}),
 			{ numRuns: 100, seed: 42 },
 		);
 	});
@@ -484,12 +485,9 @@ describe("property tests", () => {
 	it("all generated inputs for string type pass runtime type checking", () => {
 		const node = parseTypeString("string");
 		fc.assert(
-			fc.property(
-				buildArbitrary(node) as fc.Arbitrary<unknown>,
-				(value) => {
-					expect(validateValue(value, node)).toBe(true);
-				},
-			),
+			fc.property(buildArbitrary(node) as fc.Arbitrary<unknown>, (value) => {
+				expect(validateValue(value, node)).toBe(true);
+			}),
 			{ numRuns: 100, seed: 42 },
 		);
 	});
@@ -497,12 +495,9 @@ describe("property tests", () => {
 	it("all generated inputs for boolean type pass runtime type checking", () => {
 		const node = parseTypeString("boolean");
 		fc.assert(
-			fc.property(
-				buildArbitrary(node) as fc.Arbitrary<unknown>,
-				(value) => {
-					expect(validateValue(value, node)).toBe(true);
-				},
-			),
+			fc.property(buildArbitrary(node) as fc.Arbitrary<unknown>, (value) => {
+				expect(validateValue(value, node)).toBe(true);
+			}),
 			{ numRuns: 100, seed: 42 },
 		);
 	});
@@ -510,12 +505,9 @@ describe("property tests", () => {
 	it("all generated inputs for array type pass runtime type checking", () => {
 		const node = parseTypeString("number[]");
 		fc.assert(
-			fc.property(
-				buildArbitrary(node) as fc.Arbitrary<unknown>,
-				(value) => {
-					expect(validateValue(value, node)).toBe(true);
-				},
-			),
+			fc.property(buildArbitrary(node) as fc.Arbitrary<unknown>, (value) => {
+				expect(validateValue(value, node)).toBe(true);
+			}),
 			{ numRuns: 100, seed: 42 },
 		);
 	});
@@ -523,12 +515,9 @@ describe("property tests", () => {
 	it("all generated inputs for object type pass runtime type checking", () => {
 		const node = parseTypeString("{ name: string; age: number }");
 		fc.assert(
-			fc.property(
-				buildArbitrary(node) as fc.Arbitrary<unknown>,
-				(value) => {
-					expect(validateValue(value, node)).toBe(true);
-				},
-			),
+			fc.property(buildArbitrary(node) as fc.Arbitrary<unknown>, (value) => {
+				expect(validateValue(value, node)).toBe(true);
+			}),
 			{ numRuns: 100, seed: 42 },
 		);
 	});
@@ -536,12 +525,9 @@ describe("property tests", () => {
 	it("all generated inputs for union type pass runtime type checking", () => {
 		const node = parseTypeString("string | number | boolean");
 		fc.assert(
-			fc.property(
-				buildArbitrary(node) as fc.Arbitrary<unknown>,
-				(value) => {
-					expect(validateValue(value, node)).toBe(true);
-				},
-			),
+			fc.property(buildArbitrary(node) as fc.Arbitrary<unknown>, (value) => {
+				expect(validateValue(value, node)).toBe(true);
+			}),
 			{ numRuns: 100, seed: 42 },
 		);
 	});
@@ -549,12 +535,9 @@ describe("property tests", () => {
 	it("all generated inputs for optional type pass runtime type checking", () => {
 		const node = parseTypeString("number | undefined");
 		fc.assert(
-			fc.property(
-				buildArbitrary(node) as fc.Arbitrary<unknown>,
-				(value) => {
-					expect(validateValue(value, node)).toBe(true);
-				},
-			),
+			fc.property(buildArbitrary(node) as fc.Arbitrary<unknown>, (value) => {
+				expect(validateValue(value, node)).toBe(true);
+			}),
 			{ numRuns: 100, seed: 42 },
 		);
 	});
@@ -562,31 +545,25 @@ describe("property tests", () => {
 	it("all generated inputs for complex type pass runtime type checking", () => {
 		const node = parseTypeString("{ items: { price: number; qty: number }[] }");
 		fc.assert(
-			fc.property(
-				buildArbitrary(node) as fc.Arbitrary<unknown>,
-				(value) => {
-					expect(validateValue(value, node)).toBe(true);
-				},
-			),
+			fc.property(buildArbitrary(node) as fc.Arbitrary<unknown>, (value) => {
+				expect(validateValue(value, node)).toBe(true);
+			}),
 			{ numRuns: 50, seed: 42 },
 		);
 	});
 
 	it("determinism: generateInputs produces same result for same seed (property)", async () => {
 		await fc.assert(
-			fc.asyncProperty(
-				fc.integer({ min: 0, max: 10000 }),
-				async (seed) => {
-					const sig: FunctionSignature = {
-						functionName: "fn",
-						parameters: [{ name: "x", typeString: "number" }],
-					};
-					const config = makeConfig({ seed, batchSize: 10 });
-					const r1 = await generateInputs(sig, config);
-					const r2 = await generateInputs(sig, config);
-					expect(r1.inputs).toEqual(r2.inputs);
-				},
-			),
+			fc.asyncProperty(fc.integer({ min: 0, max: 10000 }), async (seed) => {
+				const sig: FunctionSignature = {
+					functionName: "fn",
+					parameters: [{ name: "x", typeString: "number" }],
+				};
+				const config = makeConfig({ seed, batchSize: 10 });
+				const r1 = await generateInputs(sig, config);
+				const r2 = await generateInputs(sig, config);
+				expect(r1.inputs).toEqual(r2.inputs);
+			}),
 			{ numRuns: 20, seed: 42 },
 		);
 	});
