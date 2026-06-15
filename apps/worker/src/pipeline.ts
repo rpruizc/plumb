@@ -146,19 +146,17 @@ export async function runPipeline(ctx: PipelineContext): Promise<PipelineResult>
 		}
 
 		// === Stage 2: detectChanges ===
-		// Note: detectChanges needs head source files. For the pipeline,
-		// we derive source from the diff's file paths by fetching them via github adapter.
-		// However, since GithubPort only has getDiff and upsertComment,
-		// we extract head sources from the diff itself if possible,
-		// or pass empty sources (the diff alone + head sources from the adapter).
-		// In practice, the diff.patch has enough info for file detection,
-		// and detectChanges needs headSources. We'll use the raw diff to get file paths,
-		// then build source map from the diff content for now.
-		// TODO: In production, GithubPort would expose getFileContent.
-		// For the MVP, we pass the head source map extracted from the diff.
+		// Fetch head source files from GitHub for all changed TS/JS files in the diff
 		let headSources: SourceFileMap;
 		try {
-			headSources = extractHeadSourcesFromDiff(rawDiff);
+			const changedFiles = extractChangedFilePaths(rawDiff);
+			headSources = {};
+			for (const filePath of changedFiles) {
+				const content = await github.getFileContent(job, filePath, job.headSha);
+				if (content) {
+					headSources[filePath] = content;
+				}
+			}
 		} catch {
 			headSources = {};
 		}
@@ -272,25 +270,25 @@ export async function runPipeline(ctx: PipelineContext): Promise<PipelineResult>
 			const inputs = targetInputs.get(key) ?? [[]];
 
 			try {
-				// Get base and head function code from the diff/sources
+				// Get base and head function code from sources
 				const headCode = headSources[target.filePath] ?? "";
-				const baseCode = extractBaseSource(rawDiff, target.filePath, headCode);
+				const baseCode = await github.getFileContent(job, target.filePath, job.baseSha) ?? headCode;
 
 				// Execute base twice (for flake detection) and head once
 				const baseRun1 = await sandbox.execute({
 					functionCode: baseCode,
 					functionName: target.functionName,
-					inputs: inputs.map((i) => (i.length === 1 ? i[0] : i)),
+					inputs,
 				});
 				const baseRun2 = await sandbox.execute({
 					functionCode: baseCode,
 					functionName: target.functionName,
-					inputs: inputs.map((i) => (i.length === 1 ? i[0] : i)),
+					inputs,
 				});
 				const headRun = await sandbox.execute({
 					functionCode: headCode,
 					functionName: target.functionName,
-					inputs: inputs.map((i) => (i.length === 1 ? i[0] : i)),
+					inputs,
 				});
 
 				flakeInputs.push({
@@ -670,27 +668,20 @@ function toExecutionRecords(results: SingleExecutionResult[]): ExecutionRecord[]
 }
 
 /**
- * Extract head source files from a unified diff.
- * Reconstructs the head version by parsing the diff hunks.
- * For the MVP, this is a simplified extraction — the real implementation
- * would fetch files from GitHub.
+ * Extract changed file paths from a unified diff.
+ * Returns only .ts/.js files (the ones we can analyze).
  */
-function extractHeadSourcesFromDiff(rawDiff: string): SourceFileMap {
-	// This is a simplified approach: we can't fully reconstruct sources from diffs alone.
-	// In practice, the pipeline would fetch head file contents from GitHub.
-	// For now, return an empty map — the pipeline test will inject sources directly.
-	return {};
-}
-
-/**
- * Extract base source code for a file by reverse-applying the diff.
- * Simplified: returns head code as fallback.
- */
-function extractBaseSource(_rawDiff: string, _filePath: string, headCode: string): string {
-	// In a real implementation, we'd fetch the base version from GitHub
-	// or reverse-apply the diff. For now, return headCode as the base code
-	// is only used for flake detection (base-vs-base comparison).
-	return headCode;
+function extractChangedFilePaths(rawDiff: string): string[] {
+	const paths: string[] = [];
+	const regex = /^diff --git a\/.+ b\/(.+)$/gm;
+	let match: RegExpExecArray | null;
+	while ((match = regex.exec(rawDiff)) !== null) {
+		const filePath = match[1]!;
+		if (/\.(ts|js|tsx|jsx)$/.test(filePath) && !filePath.includes(".test.") && !filePath.includes(".spec.")) {
+			paths.push(filePath);
+		}
+	}
+	return paths;
 }
 
 /**

@@ -90,9 +90,8 @@ export class SandboxAdapter implements SandboxPort {
 		timeoutMs: number,
 		memoryLimitMb: number,
 	): Promise<SingleExecutionResult[]> {
-		// Create a temporary directory and script file
 		const tempDir = await mkdtemp(join(tmpdir(), "plumb-sandbox-"));
-		const scriptPath = join(tempDir, "harness.mjs");
+		const scriptPath = join(tempDir, "harness.mts");
 
 		try {
 			const script = generateHarnessScript(functionCode, functionName, inputs);
@@ -114,7 +113,7 @@ export class SandboxAdapter implements SandboxPort {
 		inputs: unknown[],
 	): Promise<SingleExecutionResult[]> {
 		return new Promise((resolve) => {
-			const child = spawn(process.execPath, [`--max-old-space-size=${memoryLimitMb}`, scriptPath], {
+			const child = spawn(process.execPath, [`--max-old-space-size=${memoryLimitMb}`, "--experimental-strip-types", scriptPath], {
 				stdio: ["ignore", "pipe", "pipe"],
 				// In production: would set uid, gid, env restrictions
 				env: {
@@ -126,6 +125,7 @@ export class SandboxAdapter implements SandboxPort {
 			});
 
 			let stdout = "";
+			let stderr = "";
 			let timedOut = false;
 
 			const timer = setTimeout(() => {
@@ -135,6 +135,10 @@ export class SandboxAdapter implements SandboxPort {
 
 			child.stdout.on("data", (chunk: Buffer) => {
 				stdout += chunk.toString();
+			});
+
+			child.stderr.on("data", (chunk: Buffer) => {
+				stderr += chunk.toString();
 			});
 
 			child.on("close", () => {
@@ -156,13 +160,12 @@ export class SandboxAdapter implements SandboxPort {
 					const validated = rawResults.map((r) => singleExecutionResultSchema.parse(r));
 					resolve(validated);
 				} catch {
-					// If we can't parse, return error results for all inputs
 					const errorResults: SingleExecutionResult[] = inputs.map((input) => ({
 						input,
 						status: "error" as const,
 						error: {
 							type: "SandboxError",
-							message: `Failed to parse execution results: ${stdout.slice(0, 200)}`,
+							message: `Failed to parse execution results. stderr: ${stderr.slice(0, 300)}. stdout: ${stdout.slice(0, 200)}`,
 						},
 						durationMs: 0,
 					}));

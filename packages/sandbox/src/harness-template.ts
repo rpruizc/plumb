@@ -13,21 +13,30 @@
  * - For now: Node.js process isolation + timeout + memory limit via V8 flag
  */
 
+function stripForExecution(code: string): string {
+	return code
+		// Remove export keywords
+		.replace(/\bexport\s+/g, "")
+		// Remove interface declarations (multiline)
+		.replace(/^\s*interface\s+\w+[^{]*\{[^}]*\}/gm, "")
+		// Remove single-line type aliases
+		.replace(/^\s*type\s+\w+\s*=[^;]*;/gm, "");
+}
+
 export function generateHarnessScript(
 	functionCode: string,
 	functionName: string,
 	inputs: unknown[],
 ): string {
 	const serializedInputs = JSON.stringify(inputs);
+	const strippedCode = stripForExecution(functionCode);
 
 	return `
-"use strict";
-
 const inputs = ${serializedInputs};
 
 // Define the function in an isolated scope
 const __fn = (() => {
-  ${functionCode}
+  ${strippedCode}
   return ${functionName};
 })();
 
