@@ -1,0 +1,19 @@
+{
+	"name": "@plumb/core",
+	"version": "0.0.1",
+	"private": true,
+	"type": "module",
+	"exports": {
+		".": "./src/index.ts",
+		"./ports": "./src/ports.ts"
+	},
+	"scripts": {
+		"build": "tsc -b",
+		"typecheck": "tsc --noEmit"
+	},
+	"dependencies": {
+		"@plumb/schemas": "workspace:*",
+		"fast-check": "^4.8.0",
+		"typescript": "~5.6.0"
+	}
+}

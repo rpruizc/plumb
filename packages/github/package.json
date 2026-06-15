@@ -1,0 +1,21 @@
+{
+	"name": "@plumb/github",
+	"version": "0.0.1",
+	"private": true,
+	"type": "module",
+	"exports": {
+		".": "./src/index.ts"
+	},
+	"scripts": {
+		"build": "tsc -b",
+		"typecheck": "tsc --noEmit"
+	},
+	"dependencies": {
+		"@plumb/core": "workspace:*",
+		"@plumb/schemas": "workspace:*",
+		"@octokit/app": "^15.0.0",
+		"@octokit/auth-app": "^7.0.0",
+		"@octokit/webhooks": "^13.0.0",
+		"octokit": "^4.0.0"
+	}
+}

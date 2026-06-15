@@ -1,0 +1,29 @@
+{
+	"name": "plumb",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"build": "pnpm -r build",
+		"test": "vitest run",
+		"test:watch": "vitest",
+		"lint": "biome check .",
+		"lint:fix": "biome check --write .",
+		"typecheck": "pnpm -r typecheck",
+		"dep-check": "depcruise apps packages --config .dependency-cruiser.cjs",
+		"acceptance": "tsx scripts/acceptance-test.ts",
+		"seed": "./scripts/seed-fixtures.sh"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "1.9.4",
+		"@types/node": "^22.0.0",
+		"dependency-cruiser": "^16.0.0",
+		"fast-check": "^4.8.0",
+		"tsx": "^4.0.0",
+		"typescript": "~5.6.0",
+		"vitest": "^2.1.0"
+	},
+	"engines": {
+		"node": ">=22"
+	},
+	"packageManager": "pnpm@10.13.1"
+}

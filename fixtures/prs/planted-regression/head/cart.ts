@@ -1,0 +1,20 @@
+export interface Item {
+	name: string;
+	price: number;
+	quantity: number;
+}
+
+export function computeTotal(items: Item[]): number {
+	return items.reduce((sum, item) => sum + item.price * item.quantity, 0);
+}
+
+export function applyDiscount(total: number, discountPercent: number): number {
+	if (discountPercent < 0 || discountPercent > 100) {
+		throw new Error("InvalidDiscountError");
+	}
+	return total * (1 - discountPercent / 100);
+}
+
+export function formatPrice(amount: number): string {
+	return `$${amount.toFixed(2)}`;
+}

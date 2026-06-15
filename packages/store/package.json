@@ -1,0 +1,22 @@
+{
+	"name": "@plumb/store",
+	"version": "0.0.1",
+	"private": true,
+	"type": "module",
+	"exports": {
+		".": "./src/index.ts"
+	},
+	"scripts": {
+		"build": "tsc -b",
+		"typecheck": "tsc --noEmit"
+	},
+	"dependencies": {
+		"@plumb/core": "workspace:*",
+		"@plumb/schemas": "workspace:*",
+		"drizzle-orm": "^0.33.0",
+		"postgres": "^3.4.0"
+	},
+	"devDependencies": {
+		"drizzle-kit": "^0.24.0"
+	}
+}
