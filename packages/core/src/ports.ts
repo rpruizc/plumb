@@ -8,6 +8,7 @@ import type {
 
 export interface GithubPort {
 	getDiff(job: AnalysisJob): Promise<string>;
+	getFileContent(job: AnalysisJob, filePath: string, ref: string): Promise<string | null>;
 	upsertComment(job: AnalysisJob, body: string): Promise<void>;
 }
 

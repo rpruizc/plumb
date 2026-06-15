@@ -26,6 +26,26 @@ export class GithubAdapter implements GithubPort {
 		});
 	}
 
+	async getFileContent(job: AnalysisJob, filePath: string, ref: string): Promise<string | null> {
+		const octokit = this.getOctokit(job.installationId);
+		const [owner, repo] = job.repoFullName.split("/") as [string, string];
+		try {
+			const response = await octokit.rest.repos.getContent({
+				owner,
+				repo,
+				path: filePath,
+				ref,
+			});
+			const data = response.data as { content?: string; encoding?: string };
+			if (data.content && data.encoding === "base64") {
+				return Buffer.from(data.content, "base64").toString("utf-8");
+			}
+			return null;
+		} catch {
+			return null;
+		}
+	}
+
 	async getDiff(job: AnalysisJob): Promise<string> {
 		const octokit = this.getOctokit(job.installationId);
 		const [owner, repo] = job.repoFullName.split("/") as [string, string];

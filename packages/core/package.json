@@ -4,8 +4,16 @@
 	"private": true,
 	"type": "module",
 	"exports": {
-		".": "./src/index.ts",
-		"./ports": "./src/ports.ts"
+		".": {
+			"import": "./dist/index.js",
+			"types": "./dist/index.d.ts",
+			"default": "./dist/index.js"
+		},
+		"./ports": {
+			"import": "./dist/ports.js",
+			"types": "./dist/ports.d.ts",
+			"default": "./dist/ports.js"
+		}
 	},
 	"scripts": {
 		"build": "tsc -b",

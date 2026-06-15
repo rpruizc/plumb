@@ -113,6 +113,10 @@ function createFakeGithub() {
 	const comments: string[] = [];
 	const checks: Array<{ conclusion: string; summary: string }> = [];
 	let diffToReturn = PLANTED_REGRESSION_DIFF;
+	const fileSources: Record<string, Record<string, string>> = {
+		[fakeJob.headSha]: { "src/cart.ts": HEAD_SOURCE },
+		[fakeJob.baseSha]: { "src/cart.ts": BASE_SOURCE },
+	};
 
 	const adapter: GithubPort & {
 		comments: string[];
@@ -131,6 +135,9 @@ function createFakeGithub() {
 		},
 		async getDiff(_job: AnalysisJob): Promise<string> {
 			return diffToReturn;
+		},
+		async getFileContent(_job: AnalysisJob, filePath: string, ref: string): Promise<string | null> {
+			return fileSources[ref]?.[filePath] ?? null;
 		},
 		async upsertComment(_job: AnalysisJob, body: string): Promise<void> {
 			comments.push(body);
